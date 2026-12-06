@@ -10,17 +10,17 @@
     }
 
     :root {
-      --bg: #0b0d12;
-      --surface: #14171f;
-      --border: #2c313d;
-      --border-focus: #555e70;
-      --ring-focus: rgba(205, 224, 255, 0.14);
+      --bg: #070b14;
+      --surface: rgba(14, 19, 30, 0.88);
+      --border: rgba(165, 190, 225, 0.2);
+      --border-focus: rgba(200, 220, 250, 0.45);
+      --ring-focus: rgba(200, 222, 255, 0.14);
       --border-limit: #dc4c46;
       --ring-limit: rgba(220, 76, 70, 0.22);
-      --text: #f3f5f8;
-      --text-muted: #8891a0;
-      --amber: #d9822b;
-      --danger: #e0524c;
+      --text: #f3f6fb;
+      --text-muted: #93a0b4;
+      --amber: #e08c32;
+      --danger: #e45852;
     }
 
     body {
@@ -28,9 +28,7 @@
       min-height: 100vh;
       display: grid;
       place-items: center;
-      background:
-        radial-gradient(ellipse 80% 55% at 50% -10%, #1a2232 0%, transparent 70%),
-        radial-gradient(circle at 50% 50%, #10141d 0%, var(--bg) 100%);
+      background-color: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       padding: 24px;
@@ -84,6 +82,8 @@
       border-radius: 10px;
       border: 1px solid var(--border);
       background-color: var(--surface);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
       color: var(--text);
       font-family: inherit;
       font-size: 14px;
@@ -95,7 +95,7 @@
     }
 
     .textarea::placeholder {
-      color: #576070;
+      color: #667387;
     }
 
     .textarea:focus {
@@ -469,6 +469,262 @@
 
     let bgFlakes = [];
     let fgFlakes = [];
+
+    // Cached static winter night backdrop (sky, realistic moon, distant misty ridges) + live stars & clouds
+    const sceneCacheCanvas = document.createElement("canvas");
+    const sceneCacheCtx = sceneCacheCanvas.getContext("2d");
+    const cloudPuffSprite = createCloudWispSprite();
+    let stars = [];
+    let nightClouds = [];
+    let moonPos = { x: 0, y: 0, r: 38 };
+
+    function createCloudWispSprite() {
+      const c = document.createElement("canvas");
+      c.width = 128;
+      c.height = 64;
+      const g = c.getContext("2d");
+      g.scale(2, 1);
+      const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+      grad.addColorStop(0, "rgba(215, 230, 252, 0.22)");
+      grad.addColorStop(0.5, "rgba(180, 204, 238, 0.09)");
+      grad.addColorStop(1, "rgba(160, 190, 230, 0)");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 64, 64);
+      return c;
+    }
+
+    function buildWinterNightBackdrop() {
+      const dpr = window.devicePixelRatio || 1;
+      sceneCacheCanvas.width = Math.max(1, Math.floor(width * dpr));
+      sceneCacheCanvas.height = Math.max(1, Math.floor(height * dpr));
+      const g = sceneCacheCtx;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // 1. Deep arctic midnight sky gradient
+      const skyGrad = g.createLinearGradient(0, 0, 0, height);
+      skyGrad.addColorStop(0, "#050913");
+      skyGrad.addColorStop(0.38, "#0a1324");
+      skyGrad.addColorStop(0.74, "#122038");
+      skyGrad.addColorStop(0.92, "#192b47");
+      skyGrad.addColorStop(1, "#121f35");
+      g.fillStyle = skyGrad;
+      g.fillRect(0, 0, width, height);
+
+      // Position Moon gracefully in upper-right sky (clear of the centered Summary field)
+      const mr = Math.max(30, Math.min(44, Math.min(width, height) * 0.048));
+      const mx = width > 700 ? width * 0.79 : width * 0.82;
+      const my = Math.max(mr + 36, height * 0.16);
+      moonPos = { x: mx, y: my, r: mr };
+
+      // 2. Wide atmospheric lunar glow across the night sky
+      const outerGlow = g.createRadialGradient(mx, my, mr * 0.8, mx, my, mr * 11);
+      outerGlow.addColorStop(0, "rgba(215, 232, 255, 0.24)");
+      outerGlow.addColorStop(0.18, "rgba(175, 205, 248, 0.11)");
+      outerGlow.addColorStop(0.5, "rgba(130, 168, 225, 0.04)");
+      outerGlow.addColorStop(1, "rgba(90, 130, 195, 0)");
+      g.fillStyle = outerGlow;
+      g.fillRect(0, 0, width, height);
+
+      // Subtle 22-degree freezing-air ice halo ring around the moon
+      const haloR = mr * 3.7;
+      const iceHalo = g.createRadialGradient(mx, my, haloR * 0.82, mx, my, haloR * 1.18);
+      iceHalo.addColorStop(0, "rgba(200, 222, 255, 0)");
+      iceHalo.addColorStop(0.5, "rgba(210, 230, 255, 0.038)");
+      iceHalo.addColorStop(1, "rgba(200, 222, 255, 0)");
+      g.fillStyle = iceHalo;
+      g.beginPath();
+      g.arc(mx, my, haloR * 1.2, 0, Math.PI * 2);
+      g.fill();
+
+      // Inner pearlescent lunar corona
+      const corona = g.createRadialGradient(mx, my, mr * 0.92, mx, my, mr * 2.1);
+      corona.addColorStop(0, "rgba(250, 253, 255, 0.48)");
+      corona.addColorStop(0.4, "rgba(215, 232, 255, 0.16)");
+      corona.addColorStop(1, "rgba(200, 222, 255, 0)");
+      g.fillStyle = corona;
+      g.beginPath();
+      g.arc(mx, my, mr * 2.1, 0, Math.PI * 2);
+      g.fill();
+
+      // 3. Detailed photorealistic Full Moon disc (spherical shading + subtle lunar maria)
+      g.save();
+      g.beginPath();
+      g.arc(mx, my, mr, 0, Math.PI * 2);
+      g.clip();
+
+      const discGrad = g.createRadialGradient(
+        mx - mr * 0.28,
+        my - mr * 0.28,
+        mr * 0.1,
+        mx,
+        my,
+        mr * 1.04
+      );
+      discGrad.addColorStop(0, "#ffffff");
+      discGrad.addColorStop(0.55, "#eef3fb");
+      discGrad.addColorStop(0.88, "#d5e0ef");
+      discGrad.addColorStop(1, "#bac9de");
+      g.fillStyle = discGrad;
+      g.fillRect(mx - mr, my - mr, mr * 2, mr * 2);
+
+      // Soft lunar maria (recognizable natural moon seas, low-contrast & realistic)
+      const maria = [
+        { dx: -0.26, dy: -0.22, rx: 0.30, ry: 0.24, rot: -0.3, a: 0.16 }, // Mare Imbrium
+        { dx: 0.10, dy: -0.16, rx: 0.20, ry: 0.17, rot: 0.2, a: 0.15 },   // Mare Serenitatis
+        { dx: 0.26, dy: 0.05, rx: 0.22, ry: 0.18, rot: 0.4, a: 0.16 },    // Mare Tranquillitatis
+        { dx: -0.42, dy: 0.08, rx: 0.24, ry: 0.34, rot: -0.15, a: 0.14 }, // Oceanus Procellarum
+        { dx: 0.38, dy: 0.24, rx: 0.14, ry: 0.12, rot: 0.1, a: 0.13 },    // Mare Fecunditatis
+        { dx: -0.15, dy: 0.28, rx: 0.18, ry: 0.13, rot: 0.2, a: 0.11 },   // Mare Nubium
+      ];
+      for (const m of maria) {
+        g.save();
+        g.translate(mx + m.dx * mr, my + m.dy * mr);
+        g.rotate(m.rot);
+        g.scale(m.rx * mr, m.ry * mr);
+        const mg = g.createRadialGradient(0, 0, 0.1, 0, 0, 1);
+        mg.addColorStop(0, `rgba(122, 140, 168, ${m.a})`);
+        mg.addColorStop(0.65, `rgba(132, 150, 178, ${m.a * 0.65})`);
+        mg.addColorStop(1, "rgba(132, 150, 178, 0)");
+        g.fillStyle = mg;
+        g.beginPath();
+        g.arc(0, 0, 1, 0, Math.PI * 2);
+        g.fill();
+        g.restore();
+      }
+
+      // Subtle bright southern highland glint
+      const craterGlow = g.createRadialGradient(
+        mx - mr * 0.08,
+        my + mr * 0.48,
+        0.5,
+        mx - mr * 0.08,
+        my + mr * 0.48,
+        mr * 0.28
+      );
+      craterGlow.addColorStop(0, "rgba(255, 255, 255, 0.45)");
+      craterGlow.addColorStop(1, "rgba(255, 255, 255, 0)");
+      g.fillStyle = craterGlow;
+      g.beginPath();
+      g.arc(mx - mr * 0.08, my + mr * 0.48, mr * 0.28, 0, Math.PI * 2);
+      g.fill();
+
+      g.restore();
+
+      // 4. Distant moonlit winter mountain ridges & misty evergreen horizon behind the bottom snowbank
+      const drawMountainLayer = (baseOffset, amp, seed, fillTop, fillBot, highlightAlpha) => {
+        g.beginPath();
+        g.moveTo(0, height);
+        const pts = [];
+        for (let x = 0; x <= width + 12; x += 12) {
+          const n =
+            Math.sin(x * 0.0038 + seed) * amp * 0.52 +
+            Math.cos(x * 0.0085 - seed * 1.4) * amp * 0.28 +
+            Math.sin(x * 0.019 + seed * 2.3) * amp * 0.14 +
+            Math.cos(x * 0.042 + seed) * amp * 0.06;
+          const y = height - baseOffset - Math.abs(n);
+          pts.push({ x, y });
+          g.lineTo(x, y);
+        }
+        g.lineTo(width, height);
+        g.closePath();
+
+        const mg = g.createLinearGradient(0, height - baseOffset - amp, 0, height);
+        mg.addColorStop(0, fillTop);
+        mg.addColorStop(1, fillBot);
+        g.fillStyle = mg;
+        g.fill();
+
+        // Subtle silver moonlight rim on slopes facing the Moon!
+        if (highlightAlpha > 0) {
+          g.save();
+          g.lineWidth = 1.4;
+          for (let i = 0; i < pts.length - 1; i++) {
+            const p0 = pts[i];
+            const p1 = pts[i + 1];
+            const slopeToMoon = mx > p0.x ? p1.y - p0.y : p0.y - p1.y;
+            if (slopeToMoon > 0.3) {
+              const a = Math.min(highlightAlpha, slopeToMoon * 0.035);
+              g.strokeStyle = `rgba(205, 225, 252, ${a})`;
+              g.beginPath();
+              g.moveTo(p0.x, p0.y + 0.6);
+              g.lineTo(p1.x, p1.y + 0.6);
+              g.stroke();
+            }
+          }
+          g.restore();
+        }
+      };
+
+      // Far snowy alpine range
+      drawMountainLayer(92, 85, 1.1, "#16263f", "#101b2e", 0.22);
+
+      // Soft horizon mist veil between mountain ranges
+      const mist1 = g.createLinearGradient(0, height - 155, 0, height - 30);
+      mist1.addColorStop(0, "rgba(24, 41, 68, 0)");
+      mist1.addColorStop(0.6, "rgba(24, 41, 68, 0.38)");
+      mist1.addColorStop(1, "rgba(16, 28, 48, 0.55)");
+      g.fillStyle = mist1;
+      g.fillRect(0, height - 155, width, 130);
+
+      // Closer dark winter foothills
+      drawMountainLayer(48, 52, 3.7, "#0e182a", "#09101d", 0.11);
+
+      // Subtle distant evergreen pine silhouettes nestled in cold mist near the snow floor
+      g.fillStyle = "rgba(8, 14, 25, 0.78)";
+      for (let tx = 8; tx < width; tx += 11 + ((tx * 17) % 13)) {
+        // Leave center calmer and frame left & right edges more richly
+        const centerDist = Math.abs(tx - width * 0.5) / (width * 0.5);
+        if (centerDist < 0.28 && (tx % 3 !== 0)) continue;
+        const treeH = 14 + ((tx * 31) % 20) * (0.55 + centerDist * 0.6);
+        const baseY = height - 14 - Math.sin(tx * 0.012) * 5;
+        const halfW = treeH * 0.30;
+
+        g.beginPath();
+        g.moveTo(tx, baseY - treeH);
+        g.lineTo(tx - halfW, baseY);
+        g.lineTo(tx + halfW, baseY);
+        g.closePath();
+        g.fill();
+      }
+
+      // Ground-level cold freezing mist blending trees softly into the white foreground snowbank
+      const lowMist = g.createLinearGradient(0, height - 60, 0, height);
+      lowMist.addColorStop(0, "rgba(18, 31, 52, 0)");
+      lowMist.addColorStop(1, "rgba(26, 43, 70, 0.48)");
+      g.fillStyle = lowMist;
+      g.fillRect(0, height - 60, width, 60);
+
+      // Initialize faint twinkling stars (dimmed naturally near moon glare)
+      stars = [];
+      const starCount = Math.floor((width * height) / 16000);
+      for (let i = 0; i < starCount; i++) {
+        const sx = Math.random() * width;
+        const sy = Math.random() * (height * 0.66);
+        const distToMoon = Math.hypot(sx - mx, sy - my);
+        if (distToMoon < mr * 2.8) continue;
+        const moonAttenuation = Math.min(1, (distToMoon - mr * 2.8) / (mr * 6));
+        stars.push({
+          x: sx,
+          y: sy,
+          r: 0.45 + Math.random() * 0.85,
+          baseAlpha: (0.15 + Math.random() * 0.5) * moonAttenuation,
+          twinkleSpeed: 0.012 + Math.random() * 0.028,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+
+      // Initialize slow-drifting winter night cloud wisps
+      if (nightClouds.length === 0) {
+        nightClouds = Array.from({ length: 6 }, (_, idx) => ({
+          x: (idx / 6) * width + Math.random() * 120,
+          y: height * (0.08 + Math.random() * 0.28),
+          w: 220 + Math.random() * 220,
+          h: 42 + Math.random() * 38,
+          speed: 0.05 + Math.random() * 0.06,
+          alpha: 0.32 + Math.random() * 0.35,
+        }));
+      }
+    }
 
     const crystalSprites = [];
     const softPuffSprite = createSoftSnowSprite(false);
@@ -1173,6 +1429,7 @@
 
       const rect = wrap.getBoundingClientRect();
       syncSnowArrays(rect.width, width);
+      buildWinterNightBackdrop();
     }
 
     function initSnow() {
@@ -1191,8 +1448,36 @@
 
       stepInputSnowPhysics(rect);
 
-      // 1. Far background snow layer (lands on ground snowbank at bottom!)
-      bgCtx.clearRect(0, 0, width, height);
+      // 1. Render winter night sky, moon, twinkling stars, drifting moonlit clouds & background snow
+      bgCtx.drawImage(sceneCacheCanvas, 0, 0, width, height);
+
+      // Twinkling stars
+      bgCtx.fillStyle = "#e8f1ff";
+      for (let i = 0; i < stars.length; i++) {
+        const st = stars[i];
+        st.phase += st.twinkleSpeed;
+        const tw = 0.68 + 0.32 * Math.sin(st.phase);
+        bgCtx.globalAlpha = st.baseAlpha * tw;
+        bgCtx.beginPath();
+        bgCtx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+        bgCtx.fill();
+      }
+      bgCtx.globalAlpha = 1;
+
+      // Drifting moonlit night cloud wisps (catch silver light near the moon!)
+      for (let i = 0; i < nightClouds.length; i++) {
+        const cl = nightClouds[i];
+        cl.x += cl.speed;
+        if (cl.x - cl.w * 0.5 > width + 60) {
+          cl.x = -cl.w * 0.5 - 40;
+          cl.y = height * (0.08 + Math.random() * 0.28);
+        }
+        const distMoon = Math.hypot(cl.x - moonPos.x, cl.y - moonPos.y);
+        const moonBoost = 1 + 0.85 * Math.max(0, 1 - distMoon / 320);
+        bgCtx.globalAlpha = Math.min(0.85, cl.alpha * moonBoost);
+        bgCtx.drawImage(cloudPuffSprite, cl.x - cl.w * 0.5, cl.y - cl.h * 0.5, cl.w, cl.h);
+      }
+      bgCtx.globalAlpha = 1;
       for (let i = 0; i < bgFlakes.length; i++) {
         const f = bgFlakes[i];
         f.phase += f.flutterFreq;
