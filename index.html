@@ -1,0 +1,1427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Summary Textarea</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    :root {
+      --bg: #0b0d12;
+      --surface: #14171f;
+      --border: #2c313d;
+      --border-focus: #555e70;
+      --ring-focus: rgba(205, 224, 255, 0.14);
+      --border-limit: #dc4c46;
+      --ring-limit: rgba(220, 76, 70, 0.22);
+      --text: #f3f5f8;
+      --text-muted: #8891a0;
+      --amber: #d9822b;
+      --danger: #e0524c;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background:
+        radial-gradient(ellipse 80% 55% at 50% -10%, #1a2232 0%, transparent 70%),
+        radial-gradient(circle at 50% 50%, #10141d 0%, var(--bg) 100%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      padding: 24px;
+      overflow: hidden;
+    }
+
+    .snow-layer {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    #snowBgCanvas {
+      z-index: 0;
+    }
+
+    #snowFgCanvas {
+      z-index: 5;
+    }
+
+    .field {
+      position: relative;
+      width: 100%;
+      max-width: 440px;
+    }
+
+    .field-label {
+      position: relative;
+      z-index: 6;
+      display: block;
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--text);
+      margin-bottom: 20px;
+      letter-spacing: -0.01em;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+    }
+
+    .textarea-wrap {
+      position: relative;
+      z-index: 2;
+      will-change: transform;
+    }
+
+    .textarea {
+      width: 100%;
+      min-height: 120px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      line-height: 1.5;
+      resize: vertical;
+      outline: none;
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+      display: block;
+    }
+
+    .textarea::placeholder {
+      color: #576070;
+    }
+
+    .textarea:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 2px var(--ring-focus);
+    }
+
+    .field.is-limit .textarea {
+      border-color: var(--border-limit);
+    }
+
+    .field.is-limit .textarea:focus {
+      border-color: var(--border-limit);
+      box-shadow: 0 0 0 2px var(--ring-limit);
+    }
+
+    .field-footer {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 8px;
+      min-height: 20px;
+    }
+
+    .hint {
+      font-size: 12.5px;
+      color: var(--danger);
+      opacity: 0;
+      transform: translateY(-2px);
+      transition: opacity 160ms ease, transform 160ms ease;
+      pointer-events: none;
+    }
+
+    .field.is-limit .hint {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .counter {
+      margin-left: auto;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-muted);
+      transition: color 150ms ease;
+      white-space: nowrap;
+    }
+
+    .counter.is-warning {
+      color: var(--amber);
+    }
+
+    .counter.is-limit {
+      color: var(--danger);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="snowBgCanvas" class="snow-layer" aria-hidden="true"></canvas>
+
+  <div class="field" id="summaryField">
+    <label class="field-label" for="summary">Summary</label>
+
+    <div class="textarea-wrap" id="textareaWrap">
+      <textarea
+        id="summary"
+        class="textarea"
+        maxlength="150"
+        spellcheck="false"
+        placeholder="Write a short summary..."
+        aria-describedby="summaryHint summaryCounter"
+      ></textarea>
+    </div>
+
+    <div class="field-footer">
+      <span class="hint" id="summaryHint" role="status" aria-live="polite">
+        Maximum 150 characters reached.
+      </span>
+      <span class="counter" id="summaryCounter">0 / 150</span>
+    </div>
+  </div>
+
+  <canvas id="snowFgCanvas" class="snow-layer" aria-hidden="true"></canvas>
+
+  <script>
+    const MAX_LENGTH = 150;
+    const WARNING_THRESHOLD = 130;
+
+    const field = document.getElementById("summaryField");
+    const textarea = document.getElementById("summary");
+    const wrap = document.getElementById("textareaWrap");
+    const counter = document.getElementById("summaryCounter");
+
+    let activeShake = null;
+
+    // =========================================================================
+    // Organic Varied Audio Engine (Warm Tactile Knock + Crisp Snow Foley)
+    // =========================================================================
+    let audioCtx = null;
+    let pinkNoiseBuffer = null;
+    let lastNoteIdx = -1;
+
+    function ensureAudio() {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return null;
+
+      if (!audioCtx) {
+        audioCtx = new AudioContextClass();
+
+        const len = Math.floor(audioCtx.sampleRate * 1.2);
+        pinkNoiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+        const out = pinkNoiseBuffer.getChannelData(0);
+        let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+        for (let i = 0; i < len; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.99886 * b0 + white * 0.0555179;
+          b1 = 0.99332 * b1 + white * 0.0750759;
+          b2 = 0.96900 * b2 + white * 0.1538520;
+          b3 = 0.86650 * b3 + white * 0.3104856;
+          b4 = 0.55000 * b4 + white * 0.5329522;
+          b5 = -0.7616 * b5 - white * 0.0168980;
+          out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+          b6 = white * 0.115926;
+        }
+      }
+
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+      return audioCtx;
+    }
+
+    function playLimitSound(snowAmount = 0) {
+      const ctx = ensureAudio();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+
+      const notes = [196, 220, 246.9, 261.6, 293.7, 207.7];
+      let idx = Math.floor(Math.random() * notes.length);
+      if (idx === lastNoteIdx) idx = (idx + 1) % notes.length;
+      lastNoteIdx = idx;
+
+      const baseFreq = notes[idx] * (0.97 + Math.random() * 0.06);
+      const decayTime = 0.042 + Math.random() * 0.022;
+
+      const bodyOsc = ctx.createOscillator();
+      const bodyGain = ctx.createGain();
+      const bodyFilter = ctx.createBiquadFilter();
+
+      bodyOsc.type = "sine";
+      bodyOsc.frequency.setValueAtTime(baseFreq * 1.18, now);
+      bodyOsc.frequency.exponentialRampToValueAtTime(baseFreq * 0.78, now + decayTime);
+
+      bodyFilter.type = "lowpass";
+      bodyFilter.frequency.setValueAtTime(750 + Math.random() * 300, now);
+
+      const tapVol = 0.065 + Math.random() * 0.02;
+      bodyGain.gain.setValueAtTime(0.0001, now);
+      bodyGain.gain.linearRampToValueAtTime(tapVol, now + 0.003);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + decayTime);
+
+      bodyOsc.connect(bodyFilter);
+      bodyFilter.connect(bodyGain);
+      bodyGain.connect(ctx.destination);
+      bodyOsc.start(now);
+      bodyOsc.stop(now + decayTime + 0.005);
+
+      const overtone = ctx.createOscillator();
+      const overGain = ctx.createGain();
+      const ratio = 2.35 + Math.random() * 0.45;
+      overtone.type = "sine";
+      overtone.frequency.setValueAtTime(baseFreq * ratio, now);
+      overGain.gain.setValueAtTime(tapVol * 0.16, now);
+      overGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
+      overtone.connect(overGain);
+      overGain.connect(ctx.destination);
+      overtone.start(now);
+      overtone.stop(now + 0.026);
+
+      if (snowAmount > 0.04 && pinkNoiseBuffer) {
+        const intensity = Math.min(1, snowAmount);
+
+        const slideDur = 0.22 + Math.random() * 0.14;
+        const slideSrc = ctx.createBufferSource();
+        slideSrc.buffer = pinkNoiseBuffer;
+        slideSrc.playbackRate.value = 0.82 + Math.random() * 0.35;
+
+        const slideFilter = ctx.createBiquadFilter();
+        slideFilter.type = "bandpass";
+        const startCutoff = 500 + Math.random() * 320;
+        slideFilter.frequency.setValueAtTime(startCutoff, now);
+        slideFilter.frequency.linearRampToValueAtTime(startCutoff * 1.6, now + slideDur * 0.42);
+        slideFilter.frequency.exponentialRampToValueAtTime(360, now + slideDur);
+        slideFilter.Q.value = 0.9 + Math.random() * 0.55;
+
+        const slideGain = ctx.createGain();
+        const slidePeak = (0.024 + intensity * 0.055) * (0.85 + Math.random() * 0.3);
+        slideGain.gain.setValueAtTime(0.0001, now);
+        slideGain.gain.linearRampToValueAtTime(slidePeak, now + slideDur * 0.26);
+        slideGain.gain.exponentialRampToValueAtTime(0.0001, now + slideDur);
+
+        slideSrc.connect(slideFilter);
+        slideFilter.connect(slideGain);
+        slideGain.connect(ctx.destination);
+        slideSrc.start(now, Math.random() * 0.6, slideDur + 0.02);
+
+        const grainCount = 2 + Math.floor(Math.random() * 3 + intensity * 3);
+        for (let g = 0; g < grainCount; g++) {
+          const delay = 0.015 + Math.random() * 0.17;
+          const gDur = 0.016 + Math.random() * 0.024;
+          const gTime = now + delay;
+
+          const gSrc = ctx.createBufferSource();
+          gSrc.buffer = pinkNoiseBuffer;
+          gSrc.playbackRate.value = 1.1 + Math.random() * 0.8;
+
+          const gFilter = ctx.createBiquadFilter();
+          gFilter.type = "bandpass";
+          gFilter.frequency.setValueAtTime(1300 + Math.random() * 2000, gTime);
+          gFilter.Q.value = 2.0 + Math.random() * 2.2;
+
+          const gGain = ctx.createGain();
+          const gVol = (0.011 + intensity * 0.026) * (0.6 + Math.random() * 0.6);
+          gGain.gain.setValueAtTime(0.0001, gTime);
+          gGain.gain.linearRampToValueAtTime(gVol, gTime + 0.003);
+          gGain.gain.exponentialRampToValueAtTime(0.0001, gTime + gDur);
+
+          gSrc.connect(gFilter);
+          gFilter.connect(gGain);
+          gGain.connect(ctx.destination);
+          gSrc.start(gTime, Math.random() * 0.8, gDur + 0.01);
+        }
+      }
+    }
+
+    function triggerShake() {
+      const snowBeforeRatio = triggerSnowSlideShake();
+      playLimitSound(snowBeforeRatio);
+
+      if (activeShake) {
+        activeShake.cancel();
+      }
+
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      activeShake = wrap.animate(
+        [
+          { transform: "translateX(0)" },
+          { transform: `translateX(${-4.5 * dir}px)` },
+          { transform: `translateX(${4.5 * dir}px)` },
+          { transform: `translateX(${-3 * dir}px)` },
+          { transform: `translateX(${3 * dir}px)` },
+          { transform: `translateX(${-1.2 * dir}px)` },
+          { transform: "translateX(0)" },
+        ],
+        {
+          duration: 270,
+          easing: "cubic-bezier(0.36, 0.07, 0.19, 0.97)",
+        }
+      );
+    }
+
+    function updateUI() {
+      const length = textarea.value.length;
+      const atLimit = length >= MAX_LENGTH;
+
+      counter.textContent = `${length} / ${MAX_LENGTH}`;
+      counter.classList.toggle("is-warning", length >= WARNING_THRESHOLD && !atLimit);
+      counter.classList.toggle("is-limit", atLimit);
+      field.classList.toggle("is-limit", atLimit);
+    }
+
+    let wasAtLimit = false;
+    textarea.addEventListener("input", () => {
+      if (textarea.value.length > MAX_LENGTH) {
+        textarea.value = textarea.value.slice(0, MAX_LENGTH);
+      }
+
+      const isNowAtLimit = textarea.value.length >= MAX_LENGTH;
+      if (isNowAtLimit && !wasAtLimit) {
+        triggerShake();
+      }
+      wasAtLimit = isNowAtLimit;
+      updateUI();
+    });
+
+    textarea.addEventListener("keydown", (e) => {
+      if (textarea.value.length < MAX_LENGTH) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const isPrintableKey = e.key.length === 1 || e.key === "Enter";
+      const hasSelection = textarea.selectionStart !== textarea.selectionEnd;
+
+      if (isPrintableKey && !hasSelection) {
+        e.preventDefault();
+        triggerShake();
+      }
+    });
+
+    textarea.addEventListener("beforeinput", (e) => {
+      if (textarea.value.length < MAX_LENGTH) return;
+      if (!e.inputType || !e.inputType.startsWith("insert")) return;
+
+      const hasSelection = textarea.selectionStart !== textarea.selectionEnd;
+      if (!hasSelection) {
+        e.preventDefault();
+        triggerShake();
+      }
+    });
+
+    textarea.addEventListener("paste", (e) => {
+      const pasted = e.clipboardData?.getData("text") ?? "";
+      const selectionLength = textarea.selectionEnd - textarea.selectionStart;
+      const nextLength = textarea.value.length - selectionLength + pasted.length;
+
+      if (nextLength > MAX_LENGTH) {
+        triggerShake();
+      }
+    });
+
+    updateUI();
+
+    // =========================================================================
+    // Realistic Snow Physics:
+    // 1. Delicate 3D crystals + soft atmospheric flakes falling from the sky
+    // 2. Plush, layered snowbank piling up ONLY on the input (NEVER falls when idle!)
+    // 3. ONLY on error shake: snow slides left & right along the input, rolls over
+    //    both corners as cohesive snow clumps & powder, drops straight down under
+    //    gravity, and piles up into the ground snowbank at the bottom of the screen!
+    // =========================================================================
+    const bgCanvas = document.getElementById("snowBgCanvas");
+    const fgCanvas = document.getElementById("snowFgCanvas");
+    const bgCtx = bgCanvas.getContext("2d");
+    const fgCtx = fgCanvas.getContext("2d");
+
+    const BORDER_RADIUS = 10;
+    const MAX_INPUT_SNOW_HEIGHT = 24;
+    const MAX_GROUND_SNOW_HEIGHT = 64;
+    const BG_COUNT = 90;
+    const FG_COUNT = 135;
+
+    let width = 0;
+    let height = 0;
+    let windTime = 0;
+
+    // Input top-edge 1D snowbank (strictly non-leaking when calm!)
+    let snowH = new Float32Array(0);
+    let snowV = new Float32Array(0);
+    let nextH = new Float32Array(0);
+    let nextV = new Float32Array(0);
+
+    // Ground/bottom-edge 1D snowbank across full viewport width
+    let groundH = new Float32Array(0);
+
+    // Active shake sliding window: snow ONLY slides & spills off edges while shakeSlidingTimer > 0!
+    let shakeSlidingTimer = 0;
+    let shakeOscTimer = 0;
+    let shakePhase = 0;
+    let shakeDir = 1;
+
+    // Resting crystals & internal snow puffs on input snowbank
+    let settledCrystals = [];
+    let snowbankPuffs = [];
+
+    // Spill accumulators so snow breaks off corners in natural discrete chunks, not a continuous hose!
+    let leftSpillBucket = 0;
+    let rightSpillBucket = 0;
+    let fallingClumps = [];
+
+    let bgFlakes = [];
+    let fgFlakes = [];
+
+    const crystalSprites = [];
+    const softPuffSprite = createSoftSnowSprite(false);
+    const shadedClumpSprite = createSoftSnowSprite(true);
+
+    function createSoftSnowSprite(withDepthShade) {
+      const c = document.createElement("canvas");
+      c.width = 40;
+      c.height = 40;
+      const g = c.getContext("2d");
+
+      if (withDepthShade) {
+        // Cohesive 3D snow lump: bright white top-left, cool icy shadow bottom-right
+        const base = g.createRadialGradient(18, 16, 2, 20, 20, 17);
+        base.addColorStop(0, "rgba(255, 255, 255, 0.98)");
+        base.addColorStop(0.5, "rgba(240, 247, 255, 0.90)");
+        base.addColorStop(0.82, "rgba(198, 216, 238, 0.45)");
+        base.addColorStop(1, "rgba(198, 216, 238, 0)");
+        g.fillStyle = base;
+        g.fillRect(0, 0, 40, 40);
+      } else {
+        const grad = g.createRadialGradient(20, 20, 1.5, 20, 20, 18);
+        grad.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+        grad.addColorStop(0.45, "rgba(245, 250, 255, 0.65)");
+        grad.addColorStop(0.8, "rgba(220, 235, 252, 0.16)");
+        grad.addColorStop(1, "rgba(220, 235, 252, 0)");
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 40, 40);
+      }
+      return c;
+    }
+
+    function buildCrystalSprites() {
+      const configs = [
+        { arms: 6, radius: 24, branches: [[0.38, 0.28], [0.64, 0.34], [0.84, 0.18]], plate: 0.18, subTwig: true },
+        { arms: 6, radius: 23, branches: [[0.48, 0.26], [0.75, 0.20]], plate: 0.30, subTwig: false },
+        { arms: 12, radius: 23, branches: [[0.58, 0.22], [0.80, 0.14]], plate: 0.20, subTwig: false },
+        { arms: 6, radius: 25, branches: [[0.32, 0.24], [0.52, 0.35], [0.72, 0.28]], plate: 0.14, subTwig: true },
+        { arms: 6, radius: 22, branches: [[0.65, 0.24]], plate: 0.42, subTwig: false },
+      ];
+
+      for (const cfg of configs) {
+        const c = document.createElement("canvas");
+        c.width = 64;
+        c.height = 64;
+        const g = c.getContext("2d");
+        g.translate(32, 32);
+
+        // Soft optical atmospheric glow around the crystal so it looks natural, never harsh clip-art
+        const halo = g.createRadialGradient(0, 0, 1, 0, 0, cfg.radius * 1.05);
+        halo.addColorStop(0, "rgba(255, 255, 255, 0.58)");
+        halo.addColorStop(0.42, "rgba(235, 245, 255, 0.22)");
+        halo.addColorStop(1, "rgba(225, 240, 255, 0)");
+        g.fillStyle = halo;
+        g.beginPath();
+        g.arc(0, 0, cfg.radius * 1.05, 0, Math.PI * 2);
+        g.fill();
+
+        if (cfg.plate > 0) {
+          const pr = cfg.radius * cfg.plate;
+          g.beginPath();
+          for (let k = 0; k < 6; k++) {
+            const a = (k * Math.PI) / 3;
+            const px = Math.cos(a) * pr;
+            const py = Math.sin(a) * pr;
+            if (k === 0) g.moveTo(px, py);
+            else g.lineTo(px, py);
+          }
+          g.closePath();
+          g.fillStyle = "rgba(242, 249, 255, 0.35)";
+          g.fill();
+          g.strokeStyle = "rgba(255, 255, 255, 0.72)";
+          g.lineWidth = 1.1;
+          g.stroke();
+        }
+
+        g.lineCap = "round";
+        for (let i = 0; i < cfg.arms; i++) {
+          const isSecondary = cfg.arms === 12 && i % 2 === 1;
+          const armLen = isSecondary ? cfg.radius * 0.66 : cfg.radius;
+          g.save();
+          g.rotate((i * Math.PI * 2) / cfg.arms);
+
+          g.strokeStyle = "rgba(255, 255, 255, 0.96)";
+          g.lineWidth = isSecondary ? 1.3 : 1.85;
+          g.beginPath();
+          g.moveTo(0, 0);
+          g.lineTo(armLen, 0);
+          g.stroke();
+
+          for (const [posRatio, lenRatio] of cfg.branches) {
+            if (isSecondary && posRatio < 0.55) continue;
+            const bx = armLen * posRatio;
+            const bl = armLen * lenRatio;
+            const a60 = Math.PI / 3;
+
+            g.lineWidth = 1.35;
+            g.strokeStyle = "rgba(248, 252, 255, 0.92)";
+            for (const s of [-1, 1]) {
+              const ex = bx + Math.cos(s * a60) * bl;
+              const ey = Math.sin(s * a60) * bl;
+              g.beginPath();
+              g.moveTo(bx, 0);
+              g.lineTo(ex, ey);
+              g.stroke();
+
+              if (cfg.subTwig && bl > 5) {
+                const mx = bx + Math.cos(s * a60) * (bl * 0.55);
+                const my = Math.sin(s * a60) * (bl * 0.55);
+                g.lineWidth = 0.85;
+                g.beginPath();
+                g.moveTo(mx, my);
+                g.lineTo(mx + bl * 0.3, my);
+                g.stroke();
+              }
+            }
+          }
+
+          g.restore();
+        }
+
+        g.fillStyle = "rgba(255, 255, 255, 0.95)";
+        g.beginPath();
+        g.arc(0, 0, 1.9, 0, Math.PI * 2);
+        g.fill();
+
+        crystalSprites.push(c);
+      }
+    }
+
+    function cornerDropY(x, w) {
+      if (x < BORDER_RADIUS) {
+        const dx = BORDER_RADIUS - x;
+        return BORDER_RADIUS - Math.sqrt(Math.max(0, BORDER_RADIUS * BORDER_RADIUS - dx * dx));
+      }
+      if (x > w - 1 - BORDER_RADIUS) {
+        const dx = x - (w - 1 - BORDER_RADIUS);
+        return BORDER_RADIUS - Math.sqrt(Math.max(0, BORDER_RADIUS * BORDER_RADIUS - dx * dx));
+      }
+      return 0;
+    }
+
+    function cornerEnvelope(x, w) {
+      const edgeDist = Math.min(x, w - 1 - x);
+      if (edgeDist <= 0) return 0.15;
+      if (edgeDist < BORDER_RADIUS) {
+        const t = edgeDist / BORDER_RADIUS;
+        return 0.15 + 0.85 * Math.sqrt(t);
+      }
+      return 1;
+    }
+
+    function syncSnowArrays(inputWidth, screenWidth) {
+      const w = Math.max(12, Math.round(inputWidth));
+      if (snowH.length !== w) {
+        const newH = new Float32Array(w);
+        const newV = new Float32Array(w);
+        if (snowH.length > 0) {
+          const scale = snowH.length / w;
+          for (let i = 0; i < w; i++) {
+            newH[i] = snowH[Math.min(snowH.length - 1, Math.floor(i * scale))];
+          }
+        } else {
+          // Seed a soft initial snow bed on the input that visibly grows thicker as flakes land
+          for (let i = 0; i < w; i++) {
+            const env = cornerEnvelope(i, w);
+            const organic = 2.2 + 0.9 * Math.sin(i * 0.045) + 0.55 * Math.cos(i * 0.11) + 0.3 * Math.sin(i * 0.23);
+            newH[i] = organic * env;
+          }
+        }
+        snowH = newH;
+        snowV = newV;
+        nextH = new Float32Array(w);
+        nextV = new Float32Array(w);
+      }
+
+      const gw = Math.max(20, Math.round(screenWidth));
+      if (groundH.length !== gw) {
+        const newG = new Float32Array(gw);
+        if (groundH.length > 0) {
+          const scale = groundH.length / gw;
+          for (let i = 0; i < gw; i++) {
+            newG[i] = groundH[Math.min(groundH.length - 1, Math.floor(i * scale))];
+          }
+        } else {
+          // Seed a subtle rolling winter snow floor at the bottom of the screen
+          for (let i = 0; i < gw; i++) {
+            newG[i] = 7.5 + 3.2 * Math.sin(i * 0.012) + 1.8 * Math.cos(i * 0.031 + 1.2) + 0.9 * Math.sin(i * 0.075);
+          }
+        }
+        groundH = newG;
+      }
+    }
+
+    // Piles snow strictly ON TOP OF ITSELF on the input (zero edge-drain!)
+    function depositOnInput(localX, amount, radius) {
+      const w = snowH.length;
+      if (w < 6) return;
+
+      const clampedCenter = Math.max(3, Math.min(w - 4, localX));
+      const cIdx = Math.round(clampedCenter);
+      const r = Math.ceil(radius);
+      const sigma = radius * 0.48;
+      const inv2Sigma2 = 1 / (2 * sigma * sigma);
+
+      for (let i = Math.max(0, cIdx - r); i <= Math.min(w - 1, cIdx + r); i++) {
+        const dx = i - clampedCenter;
+        const env = cornerEnvelope(i, w);
+        const maxLocal = MAX_INPUT_SNOW_HEIGHT * env;
+        const headroom = Math.max(0.1, 1 - snowH[i] / (maxLocal + 2));
+        const delta = amount * Math.exp(-dx * dx * inv2Sigma2) * env * headroom;
+        snowH[i] = Math.min(maxLocal, snowH[i] + delta);
+      }
+
+      // Add a soft fluffy snow-puff bead inside the bank so you see real layered snow texture
+      if (snowbankPuffs.length < 220 && Math.random() < 0.85) {
+        snowbankPuffs.push({
+          x: clampedCenter,
+          relY: 0.55 + Math.random() * 0.42, // Near the upper surface layers
+          r: 2.0 + Math.random() * 2.6,
+          alpha: 0.45 + Math.random() * 0.45,
+        });
+      }
+    }
+
+    // Piles snow up into the ground snowbank along the bottom of the viewport!
+    function depositOnGround(worldX, amount, radius) {
+      const gw = groundH.length;
+      if (gw < 10) return;
+
+      const center = Math.max(0, Math.min(gw - 1, Math.round(worldX)));
+      const r = Math.ceil(radius);
+      const sigma = radius * 0.5;
+      const inv2Sigma2 = 1 / (2 * sigma * sigma);
+
+      for (let i = Math.max(0, center - r); i <= Math.min(gw - 1, center + r); i++) {
+        const dx = i - worldX;
+        const headroom = Math.max(0.12, 1 - groundH[i] / MAX_GROUND_SNOW_HEIGHT);
+        groundH[i] = Math.min(
+          MAX_GROUND_SNOW_HEIGHT,
+          groundH[i] + amount * Math.exp(-dx * dx * inv2Sigma2) * headroom
+        );
+      }
+
+      // Relax ground slopes gently so bottom snowdrifts form wide, soft winter hills (never sharp spikes!)
+      const s0 = Math.max(1, center - r - 18);
+      const s1 = Math.min(gw - 2, center + r + 18);
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = s0; i < s1; i++) {
+          const diff = groundH[i] - groundH[i + 1];
+          if (Math.abs(diff) > 0.22) {
+            const move = (Math.abs(diff) - 0.22) * 0.42 * Math.sign(diff);
+            groundH[i] -= move;
+            groundH[i + 1] += move;
+          }
+        }
+      }
+    }
+
+    // ONLY called when hitting 150 chars or typing extra chars!
+    function triggerSnowSlideShake() {
+      const w = snowH.length;
+      if (w === 0) return 0;
+
+      let totalSnow = 0;
+      for (let i = 0; i < w; i++) totalSnow += snowH[i];
+      const avgH = totalSnow / w;
+      if (avgH < 0.1) return 0;
+
+      // Open the sliding physics window for ~30 frames (~0.5s) for this shake
+      shakeSlidingTimer = 32;
+      shakeOscTimer = 20;
+      shakePhase = 0;
+      shakeDir = Math.random() < 0.5 ? -1 : 1;
+
+      const splitX = w * (0.38 + Math.random() * 0.24);
+
+      for (let i = 0; i < w; i++) {
+        if (snowH[i] <= 0.02) continue;
+        const distFromSplit = i - splitX;
+        const dir = distFromSplit < 0 ? -1 : 1;
+        const edgeProx = dir < 0 ? (1 - i / splitX) : ((i - splitX) / (w - splitX));
+        const transition = Math.min(1, Math.abs(distFromSplit) / 14);
+        // Controlled slide speed: pushes ~20-28% over the left & right corners per shake, shifting the rest closer!
+        const speed = (1.35 + 1.85 * Math.max(0, edgeProx)) * (0.5 + 0.5 * transition);
+        snowV[i] = Math.max(-4.4, Math.min(4.4, snowV[i] * 0.4 + dir * speed));
+      }
+
+      return Math.min(1, avgH / 8);
+    }
+
+    // Spawns discrete, natural snow chunks + airy mist breaking off the corner!
+    function emitRealisticEdgeDrop(side, chunkMass, exitSpeed, cornerHeight, rect) {
+      const lipX = side < 0 ? rect.left + 1 : rect.right - 1;
+      const lipY = rect.top + 2 - Math.min(10, cornerHeight * 0.45);
+
+      // 1-2 cohesive irregular snow chunks breaking off together + soft dispersing powder mist
+      const subChunks = chunkMass > 3.2 ? 2 : 1;
+      for (let k = 0; k < subChunks; k++) {
+        const gentleHoriz = side * (0.35 + Math.min(1.1, exitSpeed * 0.22) + Math.random() * 0.85);
+        const clumpRadius = Math.min(5.2, 2.4 + (chunkMass / subChunks) * 0.42 + Math.random() * 1.1);
+
+        fallingClumps.push({
+          x: lipX + side * (Math.random() * 3),
+          y: lipY + (Math.random() - 0.4) * 5,
+          vx: gentleHoriz,
+          vy: 0.15 + Math.random() * 0.75,
+          r: clumpRadius,
+          mass: (chunkMass / subChunks) * 0.42,
+          gravity: 0.15 + Math.random() * 0.06,
+          dragX: 0.975,
+          dragY: 0.99,
+          turbulence: (Math.random() - 0.5) * 0.045,
+          alpha: 0.9 + Math.random() * 0.1,
+          wobble: Math.random() * Math.PI * 2,
+          isPowder: false,
+          side,
+          lobe2X: (Math.random() - 0.5) * clumpRadius * 0.75,
+          lobe2Y: (Math.random() - 0.5) * clumpRadius * 0.75,
+          lobe2R: clumpRadius * (0.62 + Math.random() * 0.28),
+        });
+      }
+
+      // Soft airy snow grains & tiny crystals dispersing naturally around the falling chunk
+      const mistCount = 3 + Math.floor(Math.random() * 3);
+      for (let m = 0; m < mistCount; m++) {
+        fallingClumps.push({
+          x: lipX + side * (1 + Math.random() * 5),
+          y: lipY + (Math.random() - 0.4) * 6,
+          vx: side * (0.3 + Math.random() * 1.35),
+          vy: -0.2 + Math.random() * 0.8,
+          r: 1.3 + Math.random() * 1.6,
+          mass: 0.06,
+          gravity: 0.065 + Math.random() * 0.045,
+          dragX: 0.955,
+          dragY: 0.98,
+          turbulence: (Math.random() - 0.5) * 0.06,
+          alpha: 0.58 + Math.random() * 0.3,
+          wobble: Math.random() * Math.PI * 2,
+          isPowder: true,
+          isCrystalMist: Math.random() < 0.45,
+          variant: Math.floor(Math.random() * crystalSprites.length),
+          angle: Math.random() * Math.PI * 2,
+          spin: (Math.random() - 0.5) * 0.08,
+          side,
+        });
+      }
+    }
+
+    function stepInputSnowPhysics(rect) {
+      const w = snowH.length;
+      if (w < 8) return;
+
+      // Internal angle-of-repose relaxation ONLY (closed boundaries: 0% ever leaks off edges when calm!)
+      const MAX_SLOPE = 0.58;
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 1; i < w - 2; i++) {
+          const diff = snowH[i] - snowH[i + 1];
+          if (Math.abs(diff) > MAX_SLOPE) {
+            const move = (Math.abs(diff) - MAX_SLOPE) * 0.32 * Math.sign(diff);
+            snowH[i] -= move;
+            snowH[i + 1] += move;
+          }
+        }
+      }
+
+      // Gently compact resting surface crystals into the snowbank
+      for (let i = settledCrystals.length - 1; i >= 0; i--) {
+        const c = settledCrystals[i];
+        c.settle += 0.011;
+        if (c.remainingMass > 0.01) {
+          const chunk = c.remainingMass * 0.07;
+          c.remainingMass -= chunk;
+          depositOnInput(c.localX, chunk, 3.8 + c.r * 0.8);
+        }
+        if (c.settle >= 1) {
+          settledCrystals.splice(i, 1);
+        }
+      }
+
+      // STRICT RULE: If NOT shaking from an error, snow NEVER slides or falls off the input!
+      if (shakeSlidingTimer <= 0) {
+        snowV.fill(0);
+        return;
+      }
+
+      shakeSlidingTimer--;
+
+      let sloshAccel = 0;
+      if (shakeOscTimer > 0) {
+        shakePhase += 0.62;
+        sloshAccel = Math.sin(shakePhase) * 1.15 * shakeDir * (shakeOscTimer / 20);
+        shakeOscTimer--;
+      }
+
+      // Smoothly brake velocity at the end of the shake window so snow settles cleanly back to rest
+      const windowBrake = shakeSlidingTimer < 8 ? shakeSlidingTimer / 8 : 1;
+
+      const SUBSTEPS = 2;
+      const dt = 1 / SUBSTEPS;
+      let spilledLeft = 0;
+      let spilledRight = 0;
+      let leftVel = 0;
+      let rightVel = 0;
+      const leftCornerH = snowH[2] || 2;
+      const rightCornerH = snowH[w - 3] || 2;
+
+      for (let s = 0; s < SUBSTEPS; s++) {
+        nextH.fill(0);
+        nextV.fill(0);
+
+        for (let i = 0; i < w; i++) {
+          const h = snowH[i];
+          if (h <= 0.001) continue;
+
+          let v = (snowV[i] + sloshAccel * dt) * 0.945 * (0.85 + 0.15 * windowBrake);
+          v = Math.max(-4.5, Math.min(4.5, v));
+
+          const newPos = i + v * dt;
+
+          if (newPos < 1.2) {
+            spilledLeft += h;
+            leftVel = Math.max(leftVel, Math.abs(v));
+          } else if (newPos > w - 2.2) {
+            spilledRight += h;
+            rightVel = Math.max(rightVel, Math.abs(v));
+          } else {
+            const i0 = Math.floor(newPos);
+            const frac = newPos - i0;
+            const m0 = h * (1 - frac);
+            const m1 = h * frac;
+            nextH[i0] += m0;
+            nextV[i0] += m0 * v;
+            nextH[i0 + 1] += m1;
+            nextV[i0 + 1] += m1 * v;
+          }
+        }
+
+        for (let i = 0; i < w; i++) {
+          snowH[i] = nextH[i];
+          snowV[i] = nextH[i] > 0.001 ? nextV[i] / nextH[i] : 0;
+        }
+      }
+
+      // Accumulate overhanging snow into discrete chunks so it breaks off organically (not a uniform stream!)
+      leftSpillBucket += spilledLeft;
+      rightSpillBucket += spilledRight;
+
+      const chunkThreshold = 1.6 + Math.random() * 1.1;
+      if (leftSpillBucket >= chunkThreshold || (shakeSlidingTimer === 0 && leftSpillBucket > 0.35)) {
+        emitRealisticEdgeDrop(-1, leftSpillBucket, leftVel, leftCornerH, rect);
+        leftSpillBucket = 0;
+      }
+      if (rightSpillBucket >= chunkThreshold || (shakeSlidingTimer === 0 && rightSpillBucket > 0.35)) {
+        emitRealisticEdgeDrop(1, rightSpillBucket, rightVel, rightCornerH, rect);
+        rightSpillBucket = 0;
+      }
+
+      // Move internal snow puffs & resting crystals horizontally with snowV so sliding is visibly real!
+      for (let i = snowbankPuffs.length - 1; i >= 0; i--) {
+        const p = snowbankPuffs[i];
+        const idx = Math.max(0, Math.min(w - 1, Math.round(p.x)));
+        p.x += snowV[idx];
+        if (p.x < 1.5 || p.x > w - 2.5 || snowH[idx] < 0.3) {
+          snowbankPuffs.splice(i, 1);
+        }
+      }
+
+      for (let i = settledCrystals.length - 1; i >= 0; i--) {
+        const c = settledCrystals[i];
+        const idx = Math.max(0, Math.min(w - 1, Math.round(c.localX)));
+        c.localX += snowV[idx];
+        if (c.localX < 1.5 || c.localX > w - 2.5) {
+          settledCrystals.splice(i, 1);
+        }
+      }
+    }
+
+    function createSkyFlake(isForeground, randomY = true) {
+      let x;
+      // Gently bias a subset over the input so accumulation builds up at a satisfying pace
+      if (isForeground && Math.random() < 0.38) {
+        const rect = wrap.getBoundingClientRect();
+        x = rect.left - 20 + Math.random() * (rect.width + 40);
+      } else {
+        x = Math.random() * width;
+      }
+
+      // Natural mix: crisp 6-pointed snow crystals + soft atmospheric snow flakes
+      const roll = Math.random();
+      const isDetailedCrystal = isForeground ? roll < 0.72 : roll < 0.48;
+      let r;
+      if (isForeground) {
+        r = roll < 0.45 ? 2.6 + Math.random() * 1.6 : roll < 0.85 ? 4.2 + Math.random() * 1.8 : 5.8 + Math.random() * 1.6;
+      } else {
+        r = 1.6 + Math.random() * 2.2;
+      }
+
+      return {
+        x,
+        y: randomY ? Math.random() * height : -14 - Math.random() * 36,
+        r,
+        speedY: isForeground
+          ? 0.55 + r * 0.19 + Math.random() * 0.25
+          : 0.32 + r * 0.15 + Math.random() * 0.18,
+        vx: 0,
+        flutterAmp: 0.2 + Math.random() * 0.5,
+        flutterFreq: 0.012 + Math.random() * 0.018,
+        phase: Math.random() * Math.PI * 2,
+        angle: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * 0.024,
+        tilt: Math.random() * Math.PI * 2,
+        tiltSpeed: 0.016 + Math.random() * 0.028,
+        alpha: isForeground ? 0.62 + Math.random() * 0.34 : 0.22 + Math.random() * 0.28,
+        isDetailedCrystal,
+        variant: Math.floor(Math.random() * crystalSprites.length),
+        passInFront: isForeground && Math.random() < 0.14,
+      };
+    }
+
+    function drawSkyFlake(ctx, f) {
+      if (f.isDetailedCrystal) {
+        const foreshorten = 0.45 + 0.55 * Math.abs(Math.cos(f.tilt));
+        const glint = foreshorten > 0.93 ? 1.12 : 1.0;
+        const sz = f.r * 2.3;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, f.alpha * glint);
+        ctx.translate(f.x, f.y);
+        ctx.rotate(f.angle);
+        ctx.scale(1, foreshorten);
+        ctx.drawImage(crystalSprites[f.variant], -sz * 0.5, -sz * 0.5, sz, sz);
+        ctx.restore();
+      } else {
+        const sz = f.r * 2.4;
+        ctx.globalAlpha = f.alpha;
+        ctx.drawImage(softPuffSprite, f.x - sz * 0.5, f.y - sz * 0.5, sz, sz);
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    function drawInputSnowbank(rect) {
+      const w = snowH.length;
+      if (w < 6) return;
+
+      let maxH = 0;
+      for (let i = 0; i < w; i++) {
+        if (snowH[i] > maxH) maxH = snowH[i];
+      }
+      if (maxH < 0.08) return;
+
+      fgCtx.save();
+
+      // 1. Soft pillowy snow puffs along the top silhouette so it looks cottony & fluffy, not sharp!
+      for (let i = 2; i < w - 2; i += 3) {
+        const h = snowH[i];
+        if (h < 0.8) continue;
+        const puffR = Math.min(5.5, 1.8 + h * 0.28);
+        const px = rect.left + i;
+        const py = rect.top + cornerDropY(i, w) + 1.4 - h + puffR * 0.35;
+        fgCtx.globalAlpha = 0.78;
+        fgCtx.drawImage(softPuffSprite, px - puffR, py - puffR, puffR * 2, puffR * 2);
+      }
+      fgCtx.globalAlpha = 1;
+
+      // 2. Main volumetric snowbank body hugging the rounded top corners seamlessly
+      const leftCapLip = Math.min(2.2, snowH[1] * 0.35);
+      const rightCapLip = Math.min(2.2, snowH[w - 2] * 0.35);
+
+      fgCtx.beginPath();
+      fgCtx.moveTo(rect.left - leftCapLip * 0.5, rect.top + cornerDropY(0, w) + 2.5);
+
+      for (let i = 0; i < w; i++) {
+        const h = snowH[i];
+        let xOff = 0;
+        if (i < 5) xOff = -leftCapLip * (1 - i / 5);
+        else if (i > w - 6) xOff = rightCapLip * (1 - (w - 1 - i) / 5);
+        const y = rect.top + cornerDropY(i, w) + 1.2 - h;
+        fgCtx.lineTo(rect.left + i + xOff, y);
+      }
+
+      for (let i = w - 1; i >= 0; i--) {
+        const y = rect.top + cornerDropY(i, w) + 2.2;
+        fgCtx.lineTo(rect.left + i, y);
+      }
+      fgCtx.closePath();
+
+      const grad = fgCtx.createLinearGradient(0, rect.top - maxH - 2, 0, rect.top + 4);
+      grad.addColorStop(0, "#ffffff");
+      grad.addColorStop(0.52, "#f4f8fe");
+      grad.addColorStop(0.82, "#dce8f6");
+      grad.addColorStop(1, "#b9cde4");
+
+      fgCtx.shadowColor = "rgba(190, 218, 255, 0.22)";
+      fgCtx.shadowBlur = 4;
+      fgCtx.fillStyle = grad;
+      fgCtx.fill();
+      fgCtx.shadowBlur = 0;
+
+      // 3. Internal snow beads/grains (makes layered depth & horizontal sliding clearly visible!)
+      for (let i = 0; i < snowbankPuffs.length; i++) {
+        const p = snowbankPuffs[i];
+        const idx = Math.max(0, Math.min(w - 1, Math.round(p.x)));
+        const h = snowH[idx];
+        if (h < 1.0) continue;
+        const gx = rect.left + p.x;
+        const gy = rect.top + cornerDropY(idx, w) + 1.0 - h * p.relY;
+        const sz = p.r * 2.1;
+        fgCtx.globalAlpha = p.alpha * Math.min(1, h / 3);
+        fgCtx.drawImage(softPuffSprite, gx - sz * 0.5, gy - sz * 0.5, sz, sz);
+      }
+      fgCtx.globalAlpha = 1;
+
+      // 4. Freshly landed crystals gently settling into the top crest
+      for (let i = 0; i < settledCrystals.length; i++) {
+        const c = settledCrystals[i];
+        const idx = Math.max(0, Math.min(w - 1, Math.round(c.localX)));
+        const h = snowH[idx];
+        const cx = rect.left + c.localX;
+        const cy = rect.top + cornerDropY(idx, w) + 0.6 - h + c.settle * c.r * 0.6;
+        const alpha = (1 - c.settle * 0.85) * c.alpha;
+        const sz = c.r * (1 - c.settle * 0.3) * 2.1;
+
+        fgCtx.save();
+        fgCtx.globalAlpha = Math.max(0, alpha);
+        fgCtx.translate(cx, cy);
+        fgCtx.rotate(c.angle);
+        fgCtx.scale(1, 0.55);
+        fgCtx.drawImage(crystalSprites[c.variant], -sz * 0.5, -sz * 0.5, sz, sz);
+        fgCtx.restore();
+      }
+
+      fgCtx.restore();
+    }
+
+    function drawGroundSnowbank() {
+      const gw = groundH.length;
+      if (gw < 10) return;
+
+      let maxG = 0;
+      for (let i = 0; i < gw; i++) {
+        if (groundH[i] > maxG) maxG = groundH[i];
+      }
+      if (maxG < 0.5) return;
+
+      fgCtx.save();
+
+      // Back soft atmospheric frost ridge for 3D depth at the bottom of the screen
+      fgCtx.beginPath();
+      fgCtx.moveTo(0, height + 2);
+      for (let i = 0; i < gw; i += 3) {
+        const backWave = groundH[i] * 0.85 + 3.5 + Math.sin(i * 0.02 + 1.8) * 2.2;
+        fgCtx.lineTo(i, height - backWave);
+      }
+      fgCtx.lineTo(gw, height - groundH[gw - 1]);
+      fgCtx.lineTo(gw, height + 2);
+      fgCtx.closePath();
+      fgCtx.fillStyle = "rgba(185, 206, 232, 0.38)";
+      fgCtx.fill();
+
+      // Soft snowy puffs along the foreground ground crest
+      for (let i = 0; i < gw; i += 6) {
+        const h = groundH[i];
+        const pr = 5.5;
+        fgCtx.globalAlpha = 0.65;
+        fgCtx.drawImage(softPuffSprite, i - pr, height - h - pr * 0.65, pr * 2, pr * 2);
+      }
+      fgCtx.globalAlpha = 1;
+
+      // Main foreground ground snowdrift
+      fgCtx.beginPath();
+      fgCtx.moveTo(0, height + 2);
+      for (let i = 0; i < gw; i += 2) {
+        fgCtx.lineTo(i, height - groundH[i]);
+      }
+      fgCtx.lineTo(gw, height - groundH[gw - 1]);
+      fgCtx.lineTo(gw, height + 2);
+      fgCtx.closePath();
+
+      const gGrad = fgCtx.createLinearGradient(0, height - maxG - 4, 0, height);
+      gGrad.addColorStop(0, "#ffffff");
+      gGrad.addColorStop(0.45, "#eef4fc");
+      gGrad.addColorStop(1, "#c2d4ea");
+
+      fgCtx.shadowColor = "rgba(200, 225, 255, 0.25)";
+      fgCtx.shadowBlur = 8;
+      fgCtx.fillStyle = gGrad;
+      fgCtx.fill();
+
+      fgCtx.restore();
+    }
+
+    function resizeCanvases() {
+      const dpr = window.devicePixelRatio || 1;
+      width = window.innerWidth;
+      height = window.innerHeight;
+
+      for (const [c, context] of [[bgCanvas, bgCtx], [fgCanvas, fgCtx]]) {
+        c.width = width * dpr;
+        c.height = height * dpr;
+        context.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      const rect = wrap.getBoundingClientRect();
+      syncSnowArrays(rect.width, width);
+    }
+
+    function initSnow() {
+      buildCrystalSprites();
+      resizeCanvases();
+      bgFlakes = Array.from({ length: BG_COUNT }, () => createSkyFlake(false, true));
+      fgFlakes = Array.from({ length: FG_COUNT }, () => createSkyFlake(true, true));
+    }
+
+    function tickSnow() {
+      windTime += 0.0065;
+      const breeze = Math.sin(windTime) * 0.28 + Math.sin(windTime * 2.1) * 0.12;
+
+      const rect = wrap.getBoundingClientRect();
+      syncSnowArrays(rect.width, width);
+
+      stepInputSnowPhysics(rect);
+
+      // 1. Far background snow layer (lands on ground snowbank at bottom!)
+      bgCtx.clearRect(0, 0, width, height);
+      for (let i = 0; i < bgFlakes.length; i++) {
+        const f = bgFlakes[i];
+        f.phase += f.flutterFreq;
+        f.angle += f.spin;
+        f.tilt += f.tiltSpeed;
+        f.y += f.speedY;
+        f.x += Math.sin(f.phase) * f.flutterAmp * 0.7 + breeze * 0.4;
+
+        if (f.x > width + 14) f.x = -14;
+        if (f.x < -14) f.x = width + 14;
+
+        const gIdx = Math.max(0, Math.min(groundH.length - 1, Math.round(f.x)));
+        if (f.y >= height - groundH[gIdx]) {
+          depositOnGround(f.x, 0.18 + f.r * 0.08, 5 + f.r * 1.8);
+          bgFlakes[i] = createSkyFlake(false, false);
+          continue;
+        }
+
+        drawSkyFlake(bgCtx, f);
+      }
+
+      // 2. Foreground snow, input snowbank, falling edge clumps, and bottom ground snowbank
+      fgCtx.clearRect(0, 0, width, height);
+
+      drawInputSnowbank(rect);
+
+      const w = snowH.length;
+      for (let i = 0; i < fgFlakes.length; i++) {
+        const f = fgFlakes[i];
+        const prevY = f.y;
+
+        f.phase += f.flutterFreq;
+        f.angle += f.spin;
+        f.tilt += f.tiltSpeed;
+
+        const glide = Math.sin(f.tilt) * 0.18;
+        f.y += f.speedY * (0.9 + 0.15 * Math.abs(Math.sin(f.tilt)));
+        f.x += Math.sin(f.phase) * f.flutterAmp + glide + breeze + f.vx;
+        f.vx *= 0.94;
+
+        if (!f.passInFront) {
+          const localX = f.x - rect.left;
+
+          // Land & pile up on top of the input (NEVER slips off edges on its own!)
+          if (localX >= 1 && localX <= w - 2) {
+            const idx = Math.round(localX);
+            const surfaceY = rect.top + cornerDropY(idx, w) - snowH[idx];
+
+            if (f.y > surfaceY - 10 && f.y < surfaceY) {
+              f.y -= f.speedY * 0.2;
+            }
+
+            if (prevY <= surfaceY + 3.5 && f.y >= surfaceY - 0.5) {
+              const totalMass = 0.52 + f.r * 0.26;
+              depositOnInput(localX, totalMass * 0.65, 4.8 + f.r * 1.5);
+
+              if (f.isDetailedCrystal && settledCrystals.length < 85) {
+                settledCrystals.push({
+                  localX: Math.max(3, Math.min(w - 4, localX)),
+                  r: f.r,
+                  variant: f.variant,
+                  angle: f.angle,
+                  alpha: f.alpha,
+                  settle: 0,
+                  remainingMass: totalMass * 0.35,
+                });
+              } else {
+                depositOnInput(localX, totalMass * 0.35, 4.8 + f.r * 1.5);
+              }
+
+              fgFlakes[i] = createSkyFlake(true, false);
+              continue;
+            }
+          }
+
+          // Flow naturally around the left & right side walls of the solid textarea
+          if (f.y > rect.top + 4 && f.y < rect.bottom && f.x > rect.left - 3 && f.x < rect.right + 3) {
+            if (f.x - rect.left < rect.right - f.x) {
+              f.x = rect.left - 3.5;
+              f.vx -= 0.2;
+            } else {
+              f.x = rect.right + 3.5;
+              f.vx += 0.2;
+            }
+          }
+        }
+
+        if (f.x > width + 16) f.x = -16;
+        if (f.x < -16) f.x = width + 16;
+
+        // Land & accumulate on the bottom ground snowbank!
+        const gIdx = Math.max(0, Math.min(groundH.length - 1, Math.round(f.x)));
+        if (f.y >= height - groundH[gIdx] + 1) {
+          depositOnGround(f.x, 0.28 + f.r * 0.12, 6 + f.r * 2.2);
+          fgFlakes[i] = createSkyFlake(true, false);
+          continue;
+        }
+
+        drawSkyFlake(fgCtx, f);
+      }
+
+      // 3. Update & render cohesive snow clumps dropping down from left & right corners -> piling up at bottom!
+      for (let i = fallingClumps.length - 1; i >= 0; i--) {
+        const p = fallingClumps[i];
+        p.vy += p.gravity;
+        p.vx *= p.dragX;
+        p.vy *= p.dragY;
+        p.wobble += 0.09;
+
+        // Keep clumps just outside the solid left/right walls of the textarea as they drop past it
+        if (p.y > rect.top + 4 && p.y < rect.bottom + 2) {
+          if (p.side < 0 && p.x > rect.left - p.r * 0.5) {
+            p.x = rect.left - p.r * 0.5;
+            p.vx = -Math.abs(p.vx) * 0.35 - 0.12;
+          } else if (p.side > 0 && p.x < rect.right + p.r * 0.5) {
+            p.x = rect.right + p.r * 0.5;
+            p.vx = Math.abs(p.vx) * 0.35 + 0.12;
+          }
+        }
+
+        // Below the input, let air gently fan falling clumps outward so they build wide natural mounds!
+        if (p.y > rect.bottom + 4) {
+          p.vx += (p.turbulence || 0);
+        }
+
+        p.x += p.vx + Math.sin(p.wobble) * (p.isPowder ? 0.28 : 0.12) + breeze * 0.22;
+        p.y += p.vy;
+        if (p.spin) p.angle += p.spin;
+
+        // Occasionally shed a tiny fine snow grain while accelerating downward
+        if (!p.isPowder && p.r > 2.6 && p.vy > 2.2 && Math.random() < 0.06) {
+          p.r *= 0.9;
+          fallingClumps.push({
+            x: p.x + (Math.random() - 0.5) * 2.5,
+            y: p.y - 2,
+            vx: p.vx * 0.5 + (Math.random() - 0.5) * 0.5,
+            vy: p.vy * 0.55,
+            r: 1.1 + Math.random() * 1.1,
+            mass: 0.06,
+            gravity: 0.07,
+            dragX: 0.93,
+            dragY: 0.97,
+            alpha: 0.65,
+            wobble: Math.random() * Math.PI * 2,
+            isPowder: true,
+            side: p.side,
+          });
+        }
+
+        if (p.isPowder) {
+          p.alpha -= 0.006;
+          if (p.alpha <= 0.02) {
+            fallingClumps.splice(i, 1);
+            continue;
+          }
+        }
+
+        // Hit the ground snowbank at the bottom of the screen and PILE UP into wide soft drifts!
+        const gIdx = Math.max(0, Math.min(groundH.length - 1, Math.round(p.x)));
+        const groundSurfaceY = height - groundH[gIdx];
+        if (p.y >= groundSurfaceY + 1) {
+          depositOnGround(p.x, p.mass * 0.95, p.isPowder ? 10 : 22 + p.r * 3.5);
+
+          // Tiny soft snow-puff splash on impact when a heavier clump hits the bottom snowbank!
+          if (!p.isPowder && p.r > 2.4 && fallingClumps.length < 260) {
+            for (let s = -1; s <= 1; s += 2) {
+              fallingClumps.push({
+                x: p.x + s * 2,
+                y: groundSurfaceY - 1,
+                vx: s * (0.4 + Math.random() * 0.6),
+                vy: -0.7 - Math.random() * 0.6,
+                r: 1.2 + Math.random() * 1.0,
+                mass: 0.03,
+                gravity: 0.12,
+                dragX: 0.92,
+                dragY: 0.96,
+                alpha: 0.55,
+                wobble: 0,
+                isPowder: true,
+                side: p.side,
+              });
+            }
+          }
+
+          fallingClumps.splice(i, 1);
+          continue;
+        }
+
+        if (p.isPowder) {
+          if (p.isCrystalMist) {
+            const sz = p.r * 2.5;
+            fgCtx.save();
+            fgCtx.globalAlpha = Math.max(0, p.alpha);
+            fgCtx.translate(p.x, p.y);
+            fgCtx.rotate(p.angle || 0);
+            fgCtx.drawImage(crystalSprites[p.variant || 0], -sz * 0.5, -sz * 0.5, sz, sz);
+            fgCtx.restore();
+          } else {
+            const sz = p.r * 2.4;
+            fgCtx.globalAlpha = Math.max(0, p.alpha);
+            fgCtx.drawImage(softPuffSprite, p.x - sz * 0.5, p.y - sz * 0.5, sz, sz);
+            fgCtx.globalAlpha = 1;
+          }
+        } else {
+          // Draw organic multi-lobed 3D snow chunk
+          const sz1 = p.r * 2.3;
+          const sz2 = p.lobe2R * 2.2;
+          fgCtx.globalAlpha = p.alpha;
+          fgCtx.drawImage(shadedClumpSprite, p.x - sz1 * 0.5, p.y - sz1 * 0.5, sz1, sz1);
+          fgCtx.drawImage(
+            softPuffSprite,
+            p.x + p.lobe2X - sz2 * 0.5,
+            p.y + p.lobe2Y - sz2 * 0.5,
+            sz2,
+            sz2
+          );
+          fgCtx.globalAlpha = 1;
+        }
+      }
+
+      // 4. Draw the accumulated ground snowbank across the bottom of the screen!
+      drawGroundSnowbank();
+
+      requestAnimationFrame(tickSnow);
+    }
+
+    window.addEventListener("resize", resizeCanvases);
+    initSnow();
+    requestAnimationFrame(tickSnow);
+  </script>
+</body>
+</html>
